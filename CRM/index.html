@@ -710,7 +710,7 @@ async function renderGoatShipping(){
 }
 
 // GOAT employee tasks — database-backed module
-async function renderGoatTasks(){
+async function renderGoatTasks({filterMode="active", expandedJobs=null}={}){
    refreshGoatTaskAttention();
   const v=$('view');
   v.innerHTML='<div class="toolbar"><div><h2 style="margin:0">Employees &amp; Tasks</h2><span class="muted">Tasks linked to production jobs</span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="goatAddEmployee">+ Add employee</button><button class="btn" id="goatAddTask">+ New task</button></div></div><div id="notice" class="notice hidden"></div><section class="panel"><div id="goatTasksHost">Loading tasks…</div></section>';
@@ -764,16 +764,74 @@ async function renderGoatTasks(){
     const sortedJobs=jobs.filter(j=>rows.some(t=>t.job_id===j.id));
     const otherIds=[...new Set(rows.map(t=>t.job_id).filter(id=>!jobs.some(j=>j.id===id)))];
     const groups=[...sortedJobs,...otherIds.map(id=>({id,job_number:'Other job',title:'Job not in recent list'}))];
-    const renderTaskRow=t=>'<tr data-task-row="'+escapeHTML(t.id)+'" data-job-id="'+escapeHTML(t.job_id||'')+'" data-task-state="'+escapeHTML(t.status||'open')+'"><td>'+escapeHTML(t.title||t.name||'—')+'</td><td><span class="goat-select-wrap"><select class="goat-workflow-select" data-task-assignee="'+escapeHTML(t.id)+'" aria-label="Assigned employee"'+(goatAccessRole!=='admin'?' disabled':'')+'>'+employeeOptions.replace('value="'+escapeHTML(t.assigned_to||'')+'"','value="'+escapeHTML(t.assigned_to||'')+'" selected')+'</select></span></td><td><span class="goat-select-wrap"><select class="goat-workflow-select" data-task-status="'+escapeHTML(t.id)+'" aria-label="Task status"'+(goatAccessRole==='employee'&&t.assigned_to!==currentEmployeeId?' disabled':'')+'>'+[['open','Open'],['in_progress','In Progress'],['blocked','Blocked'],['completed','Completed'],['archived','Archived']].map(([value,label])=>'<option value="'+value+'"'+((t.status||'open')===value?' selected':'')+'>'+label+'</option>').join('')+'</select></span></td><td><input type="date" data-task-due="'+escapeHTML(t.id)+'" aria-label="Task due date" '+(goatAccessRole!=='admin'?'disabled ':'')+'value="'+escapeHTML(t.due_date||'')+'" style="min-width:145px;border:1px solid #ddd6e8;border-radius:10px;padding:9px"></td><td>'+(t.status==='completed'||t.status==='archived'||(goatAccessRole==='employee'&&t.assigned_to!==currentEmployeeId)?'—':'<button class="btn ghost small" data-complete-task="'+escapeHTML(t.id)+'">Complete</button>')+'</td></tr>';
-    host.innerHTML=rows.length?'<div class="toolbar"><span class="muted">Select a job to expand its production checklist.</span><label class="goat-task-field">Show <select id="goatTaskStatusFilter" class="goat-workflow-select"><option value="active">Active tasks</option><option value="all">All tasks</option><option value="completed">Completed</option><option value="archived">Archived</option></select></label></div>'+groups.map(j=>{
+    const canComplete=t=>!['completed','archived'].includes(t.status)&&
+      (goatAccessRole!=='employee'||(currentEmployeeId&&t.assigned_to===currentEmployeeId));
+    const renderTaskRow=t=>'<tr data-task-row="'+escapeHTML(t.id)+'" data-job-id="'+escapeHTML(t.job_id||'')+'" data-task-state="'+escapeHTML(t.status||'open')+'"><td>'+(canComplete(t)?'<input type="checkbox" style="width:auto" data-select-task="'+escapeHTML(t.id)+'" aria-label="Select '+escapeHTML(t.title||t.name||'task')+'">':'')+'</td><td>'+escapeHTML(t.title||t.name||'—')+'</td><td><span class="goat-select-wrap"><select class="goat-workflow-select" data-task-assignee="'+escapeHTML(t.id)+'" aria-label="Assigned employee"'+(goatAccessRole!=='admin'?' disabled':'')+'>'+employeeOptions.replace('value="'+escapeHTML(t.assigned_to||'')+'"','value="'+escapeHTML(t.assigned_to||'')+'" selected')+'</select></span></td><td><span class="goat-select-wrap"><select class="goat-workflow-select" data-task-status="'+escapeHTML(t.id)+'" aria-label="Task status"'+(goatAccessRole==='employee'&&t.assigned_to!==currentEmployeeId?' disabled':'')+'>'+[['open','Open'],['in_progress','In Progress'],['blocked','Blocked'],['completed','Completed'],['archived','Archived']].map(([value,label])=>'<option value="'+value+'"'+((t.status||'open')===value?' selected':'')+'>'+label+'</option>').join('')+'</select></span></td><td><input type="date" data-task-due="'+escapeHTML(t.id)+'" aria-label="Task due date" '+(goatAccessRole!=='admin'?'disabled ':'')+'value="'+escapeHTML(t.due_date||'')+'" style="min-width:145px;border:1px solid #ddd6e8;border-radius:10px;padding:9px"></td><td>'+(!canComplete(t)?'—':'<button class="btn ghost small" data-complete-task="'+escapeHTML(t.id)+'">Complete</button>')+'</td></tr>';
+    host.innerHTML=rows.length?'<div class="toolbar"><span class="muted">Select a job to expand its production checklist.</span><label class="goat-task-field">Show <select id="goatTaskStatusFilter" class="goat-workflow-select"><option value="active">Active tasks</option><option value="all">All tasks</option><option value="completed">Completed</option><option value="archived">Archived</option></select></label></div><div class="toolbar hidden" id="goatTaskBulkActions"><span class="muted" id="goatTaskSelectedCount" role="status"></span><button class="btn small" type="button" id="goatCompleteSelected">Complete selected</button></div>'+groups.map(j=>{
       const jobTasks=rows.filter(t=>t.job_id===j.id).sort((a,b)=>{const ai=taskStages.indexOf(a.title),bi=taskStages.indexOf(b.title);return (ai<0?100:ai)-(bi<0?100:bi)||String(a.created_at||'').localeCompare(String(b.created_at||''))});
       const done=jobTasks.filter(t=>['completed','archived'].includes(t.status)).length;
-      return '<details class="goat-task-job" data-task-group="'+escapeHTML(j.id)+'"'+(window.goatExpandedTaskJob===j.id?' open':'')+'><summary><span><strong>'+escapeHTML(j.job_number||'Job')+'</strong> <span class="muted">— '+escapeHTML(j.title||'')+'</span></span><span class="pill">'+done+' / '+jobTasks.length+' complete</span></summary><div class="table-wrap"><table><thead><tr><th>Task</th><th>Assigned to</th><th>Status</th><th>Due date</th><th>Action</th></tr></thead><tbody>'+jobTasks.map(renderTaskRow).join('')+'</tbody></table></div><p class="muted goat-task-empty hidden" style="padding:12px">No tasks match this filter.</p></details>';
+      return '<details class="goat-task-job" data-task-group="'+escapeHTML(j.id)+'"'+((expandedJobs?expandedJobs.has(j.id):window.goatExpandedTaskJob===j.id)?' open':'')+'><summary><span><strong>'+escapeHTML(j.job_number||'Job')+'</strong> <span class="muted">— '+escapeHTML(j.title||'')+'</span></span><span class="pill">'+done+' / '+jobTasks.length+' complete</span></summary><div class="table-wrap"><table><thead><tr><th scope="col">Select</th><th>Task</th><th>Assigned to</th><th>Status</th><th>Due date</th><th>Action</th></tr></thead><tbody>'+jobTasks.map(renderTaskRow).join('')+'</tbody></table></div><p class="muted goat-task-empty hidden" style="padding:12px">No tasks match this filter.</p></details>';
     }).join(''):'<p class="muted">No employee tasks yet. Create a job, then add its first task.</p>';
     if(rows.length){
       host.querySelectorAll('[data-task-group]').forEach(d=>d.addEventListener('toggle',()=>{if(d.open)window.goatExpandedTaskJob=d.dataset.taskGroup}));
       const filter=()=>{const mode=$('goatTaskStatusFilter').value;host.querySelectorAll('[data-task-group]').forEach(group=>{const job=jobMap.get(group.dataset.taskGroup);const archivedJob=job?.status==='archived';group.hidden=archivedJob&&mode==='active';let shown=0;group.querySelectorAll('[data-task-row]').forEach(tr=>{const st=tr.dataset.taskState;tr.hidden=!!((mode==='active'&&(st==='completed'||st==='archived'))||(mode==='completed'&&st!=='completed')||(mode==='archived'&&!['completed','archived'].includes(st)));if(!tr.hidden)shown++});group.querySelector('.goat-task-empty').classList.toggle('hidden',shown>0);if(mode==='active')group.hidden=archivedJob||shown===0;else group.hidden=shown===0})};
-      $('goatTaskStatusFilter').onchange=filter;filter();
+      const statusFilter=$('goatTaskStatusFilter');
+      const bulkActions=$('goatTaskBulkActions');
+      const completeSelected=$('goatCompleteSelected');
+      const checkboxes=[...host.querySelectorAll('[data-select-task]')];
+      const selectedChecks=()=>checkboxes.filter(input=>input.checked);
+      const updateSelection=()=>{
+        const count=selectedChecks().length;
+        $('goatTaskSelectedCount').textContent=count+' selected';
+        bulkActions.classList.toggle('hidden',count===0);
+      };
+      statusFilter.value=filterMode;
+      statusFilter.onchange=()=>{
+        checkboxes.forEach(input=>input.checked=false);
+        filter();
+        updateSelection();
+      };
+      filter();
+      checkboxes.forEach(input=>input.onchange=updateSelection);
+      completeSelected.onclick=async()=>{
+        const selected=selectedChecks();
+        if(!selected.length||completeSelected.disabled)return;
+        const count=selected.length;
+        if(!confirm('Mark '+count+(count===1?' selected task':' selected tasks')+' complete?'))return;
+
+        const controls=[...v.querySelectorAll('#goatAddEmployee, #goatAddTask, #goatTasksHost :is(button,input,select)')].filter(control=>!control.disabled);
+        controls.forEach(control=>control.disabled=true);
+        const ids=selected.map(input=>encodeURIComponent(input.dataset.selectTask));
+        const assignment=goatAccessRole==='employee'?'&assigned_to=eq.'+encodeURIComponent(currentEmployeeId):'';
+        let completedCount=0;
+        try{
+          // Keep each request URL small enough for the gateway even when all 250 tasks are selected.
+          const batchSize=100;
+          for(let offset=0;offset<ids.length;offset+=batchSize){
+            const batch=ids.slice(offset,offset+batchSize).join(',');
+            const completed=await api('/rest/v1/goat_crm_job_tasks?id=in.('+batch+')&organization_id=eq.'+GOAT_ORG+
+              '&or=(status.is.null,status.not.in.(completed,archived))'+assignment+'&select=id',{
+              method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({status:'completed'})
+            });
+            completedCount+=completed.length;
+          }
+          if(!host.isConnected)return;
+          const openJobs=new Set([...host.querySelectorAll('[data-task-group][open]')].map(group=>group.dataset.taskGroup));
+          await renderGoatTasks({filterMode:statusFilter.value,expandedJobs:openJobs});
+          if(currentPage!=='employees')return;
+          if(completedCount===count){
+            showMessage(completedCount+(completedCount===1?' task completed.':' tasks completed.'));
+          }else{
+            showMessage(completedCount+' of '+count+' selected tasks completed. Some selections are no longer eligible.',true);
+          }
+        }catch(e){
+          if(!host.isConnected)return;
+          const progress=completedCount?completedCount+' of '+count+' selected tasks completed. ':'';
+          showMessage(progress+'Could not finish completing selected tasks: '+e.message,true);
+        }finally{
+          controls.forEach(control=>control.disabled=false);
+        }
+      };
       host.querySelectorAll('[data-task-due]').forEach(input=>input.onchange=async()=>{const previous=rows.find(t=>t.id===input.dataset.taskDue)?.due_date||'';input.disabled=true;try{await api('/rest/v1/goat_crm_job_tasks?id=eq.'+encodeURIComponent(input.dataset.taskDue)+'&organization_id=eq.'+GOAT_ORG,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({due_date:input.value||null})});input.disabled=false;showMessage('Task due date saved.')}catch(e){input.value=previous;input.disabled=false;showMessage('Could not update due date: '+e.message,true)}});
     }
     host.querySelectorAll('[data-task-assignee]').forEach(sel=>sel.onchange=async()=>{
